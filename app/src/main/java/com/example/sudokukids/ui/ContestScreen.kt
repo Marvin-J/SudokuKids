@@ -44,6 +44,8 @@ fun ContestScreen(env: AppEnv, onBack: () -> Unit) {
     var gs by remember { mutableStateOf<GameState?>(null) }
     var msg by remember { mutableStateOf("") }
     var showExit by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pending?>(null) }
+    var showScores by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<ContestResult?>(null) }
 
     BackHandler { if (phase == Phase.PLAYING) showExit = true else onBack() }
@@ -71,7 +73,7 @@ fun ContestScreen(env: AppEnv, onBack: () -> Unit) {
     fun finish() {
         val sec = ((SystemClock.elapsedRealtime() - startMs) / 1000).toInt() + penalty
         val score = max(0, 5000 - sec * 2 - errors * ERROR_PENALTY_SCORE)
-        val rec = env.prefs.saveScore("contest", score, sec)
+        val rec = env.prefs.saveScore("contest", score, sec, errors)
         result = ContestResult(sec, errors, score, rec, env.prefs.best("contest"))
         phase = Phase.FINISHED
         env.fb.complete()
@@ -113,9 +115,13 @@ fun ContestScreen(env: AppEnv, onBack: () -> Unit) {
             if (g != null && phase != Phase.CONFIRM && phase != Phase.LOADING) {
                 val q = ContestQuestions[idx]
                 StatsCard(seconds, g.filled(), g.n * g.n, errors)
-                InfoRow("第 ${idx + 1} 题 · ${q.label}", "连续挑战，不可跳过，必须答对才能进入下一题") { g.reset(); msg = "" }
+                InfoRow(
+                    "第 ${idx + 1} 题 · ${q.label}", "连续挑战，不可跳过，必须答对才能进入下一题",
+                    onScores = { showScores = true },
+                    onReset = { pending = resetPending { g.reset(); msg = "" } }
+                )
                 BoardView(g, null, { phase == Phase.PLAYING }, Modifier.padding(horizontal = 12.dp).fillMaxWidth())
-                Keypad(g, ::input) { g.erase(); env.fb.click() }
+                Keypad(g, ::input, onErase = { g.erase(); env.fb.click() }, onToggleNote = { pending = draftPending(g) })
                 if (msg.isNotEmpty()) Text(msg, color = Color(0xFFE53935), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
                 BigButton(
                     if (idx < total - 1) "提交并进入下一题" else "提交并结算",
@@ -173,6 +179,11 @@ fun ContestScreen(env: AppEnv, onBack: () -> Unit) {
                     }
                 }
             }
+        }
+        ConfirmHost(pending) { pending = null }
+        if (showScores) ScoreModal("比赛模拟", env.prefs.records("contest")) { showScores = false }
+        BackHandler(enabled = showScores || pending != null) {
+            if (showScores) showScores = false else pending = null
         }
     }
 }

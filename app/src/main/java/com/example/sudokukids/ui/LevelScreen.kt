@@ -43,9 +43,13 @@ private fun LevelBody(env: AppEnv, level: Level, p: Puzzle, onBack: () -> Unit, 
     var solved by remember(p) { mutableStateOf(false) }
     var msg by remember(p) { mutableStateOf("") }
     var summary by remember(p) { mutableStateOf<Summary?>(null) }
+    var paused by remember(p) { mutableStateOf(false) }
+    var pending by remember(p) { mutableStateOf<Pending?>(null) }
+    var showScores by remember(p) { mutableStateOf(false) }
 
-    LaunchedEffect(p, solved) {
-        while (!solved) { delay(1000); seconds++ }
+    // 暂停时停止计时
+    LaunchedEffect(p, solved, paused) {
+        while (!solved && !paused) { delay(1000); seconds++ }
     }
 
     fun input(d: Int) {
@@ -67,7 +71,7 @@ private fun LevelBody(env: AppEnv, level: Level, p: Puzzle, onBack: () -> Unit, 
         val base = when (p.n) { 4 -> 500; 6 -> 800; else -> 1200 }
         val score = max(50, base - seconds * 2 - gs.errors * 40)
         val key = "level_${level.id}"
-        val rec = env.prefs.saveScore(key, score, seconds)
+        val rec = env.prefs.saveScore(key, score, seconds, gs.errors)
         summary = Summary(score, rec, env.prefs.best(key))
         env.fb.complete()
     }
@@ -75,13 +79,23 @@ private fun LevelBody(env: AppEnv, level: Level, p: Puzzle, onBack: () -> Unit, 
     Box(Modifier.fillMaxSize().background(Color(0xFFEAF6FD)).systemBarsPadding()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TopBar(level.name, "地图", onBack, env)
-            StatsCard(seconds, gs.filled(), p.n * p.n, gs.errors)
-            InfoRow(level.name, "${p.n}×${p.n} · 每行每列每宫填满 1~${p.n}") { gs.reset(); msg = "" }
+            StatsCard(seconds, gs.filled(), p.n * p.n, gs.errors, onPause = if (solved) null else ({ paused = true }))
+            InfoRow(
+                level.name, "${p.n}×${p.n} · 每行每列每宫填满 1~${p.n}",
+                onScores = { showScores = true },
+                onReset = { pending = resetPending { gs.reset(); msg = "" } }
+            )
             BoardView(gs, null, { !solved }, Modifier.padding(horizontal = 12.dp).fillMaxWidth())
-            Keypad(gs, ::input) { gs.erase(); env.fb.click() }
+            Keypad(gs, ::input, onErase = { gs.erase(); env.fb.click() }, onToggleNote = { pending = draftPending(gs) })
             if (msg.isNotEmpty()) Text(msg, color = Color(0xFFE53935), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
             BigButton(if (solved) "下一题" else "检查并提交", Modifier.padding(horizontal = 16.dp)) { submit() }
             Spacer(Modifier.height(16.dp))
+        }
+        ConfirmHost(pending) { pending = null }
+        if (showScores) ScoreModal(level.name, env.prefs.records("level_${level.id}")) { showScores = false }
+        if (paused) PauseOverlay("返回地图", { paused = false }, onBack)
+        BackHandler(enabled = paused || showScores || pending != null) {
+            if (paused) paused = false else if (showScores) showScores = false else pending = null
         }
         summary?.let { s ->
             Modal {

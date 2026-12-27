@@ -73,6 +73,9 @@ private fun LessonBody(
     var solved by remember(p) { mutableStateOf(false) }
     var msg by remember(p) { mutableStateOf("") }
     var summary by remember(p) { mutableStateOf<Summary?>(null) }
+    var paused by remember(p) { mutableStateOf(false) }
+    var pending by remember(p) { mutableStateOf<Pending?>(null) }
+    var showScores by remember(p) { mutableStateOf(false) }
 
     val primary = lesson.tech
     val elimFirst = primary.first() == Tech.POINTING || primary.first() == Tech.NAKED_PAIR
@@ -80,8 +83,8 @@ private fun LessonBody(
         engine.find(p.givens, IntArray(n * n), (primary + PLACEMENTS + ELIM_TECHS).distinct())
     }
 
-    LaunchedEffect(p, solved, phase) {
-        while (!solved && phase == LPhase.PRACTICE) { delay(1000); seconds++ }
+    LaunchedEffect(p, solved, phase, paused) {
+        while (!solved && !paused && phase == LPhase.PRACTICE) { delay(1000); seconds++ }
     }
 
     // 只把“已确认正确”的数字交给提示引擎，填错的格子仍视为空格
@@ -141,7 +144,7 @@ private fun LessonBody(
         solved = true
         val score = max(50, 600 - seconds * 2 - gs.errors * 30)
         val key = "lesson_${lesson.no}"
-        val rec = env.prefs.saveScore(key, score, seconds)
+        val rec = env.prefs.saveScore(key, score, seconds, gs.errors)
         summary = Summary(score, rec, env.prefs.best(key))
         env.fb.complete()
     }
@@ -151,15 +154,19 @@ private fun LessonBody(
     Box(Modifier.fillMaxSize().background(Color(0xFFF1F3F6)).systemBarsPadding()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TopBar("第${lesson.no}节", "课堂", onBack, env)
-            StatsCard(seconds, gs.filled(), n * n, gs.errors)
+            StatsCard(seconds, gs.filled(), n * n, gs.errors, onPause = if (phase == LPhase.PRACTICE && !solved) ({ paused = true }) else null)
             InfoRow(
                 lesson.title,
                 when (phase) {
                     LPhase.CARDS -> "① 知识卡片  ${cardIdxSafe + 1}/${lesson.cards.size}"
                     LPhase.DEMO -> "② 看老师演示"
                     LPhase.PRACTICE -> if (guided) "③ 跟我做" else if (round == 0) "④ 自己练" else "⑤ 巩固练习"
+                },
+                onScores = { showScores = true },
+                onReset = {
+                    pending = resetPending { gs.reset(); elim.indices.forEach { elim[it] = 0 }; elimApplied = 0; msg = "" }
                 }
-            ) { gs.reset(); elim.indices.forEach { elim[it] = 0 }; elimApplied = 0; msg = "" }
+            )
 
             // ───────── 讲解面板 ─────────
             when (phase) {
@@ -243,11 +250,17 @@ private fun LessonBody(
                 Modifier.padding(horizontal = 12.dp).fillMaxWidth()
             )
             if (phase == LPhase.PRACTICE) {
-                Keypad(gs, ::input) { gs.erase(); env.fb.click() }
+                Keypad(gs, ::input, onErase = { gs.erase(); env.fb.click() }, onToggleNote = { pending = draftPending(gs) })
                 if (msg.isNotEmpty()) Text(msg, color = Color(0xFFE53935), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
                 BigButton(if (solved) "下一节" else "检查并提交", Modifier.padding(horizontal = 16.dp)) { submit() }
             }
             Spacer(Modifier.height(16.dp))
+        }
+        ConfirmHost(pending) { pending = null }
+        if (showScores) ScoreModal("第${lesson.no}节 ${lesson.title}", env.prefs.records("lesson_${lesson.no}")) { showScores = false }
+        if (paused) PauseOverlay("返回课堂", { paused = false }, onBack)
+        BackHandler(enabled = paused || showScores || pending != null) {
+            if (paused) paused = false else if (showScores) showScores = false else pending = null
         }
         summary?.let { s ->
             Modal {

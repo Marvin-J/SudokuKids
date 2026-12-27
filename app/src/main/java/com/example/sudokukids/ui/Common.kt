@@ -5,6 +5,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.example.sudokukids.Record
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,33 +143,133 @@ private fun Stat(label: String, value: String) {
     }
 }
 
-/** 计时器与答题卡 */
+/** 计时器与答题卡；onPause 不为空时显示暂停按钮(比赛模式不传，不可暂停) */
 @Composable
-fun StatsCard(seconds: Int, filled: Int, total: Int, errors: Int) {
+fun StatsCard(seconds: Int, filled: Int, total: Int, errors: Int, onPause: (() -> Unit)? = null) {
     Row(
         Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(Color.White).padding(12.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly
+        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
     ) {
         Stat("⏱ 用时", fmtTime(seconds))
         Stat("答题卡", "$filled/$total")
         Stat("错误", "$errors")
+        if (onPause != null) {
+            Text(
+                "⏸ 暂停", color = Color(0xFFEF6C00), fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF3E0))
+                    .clickable { onPause() }.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
     }
 }
 
-/** 题目信息与重置 */
 @Composable
-fun InfoRow(title: String, subtitle: String, onReset: () -> Unit) {
+private fun SmallChip(text: String, fg: Color, bg: Color, onClick: () -> Unit) {
+    Text(
+        text, color = fg, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(bg)
+            .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 8.dp)
+    )
+}
+
+/** 题目信息 + 成绩按钮 + 重置按钮(重置在右，成绩在它左边) */
+@Composable
+fun InfoRow(title: String, subtitle: String, onScores: () -> Unit, onReset: () -> Unit) {
     Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text(subtitle, fontSize = 12.sp, color = Color(0xFF78909C))
+            Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+            Text(subtitle, fontSize = 12.sp, color = Color(0xFF78909C), maxLines = 2)
         }
-        Text(
-            "↻ 重置", color = Blue, fontWeight = FontWeight.Bold,
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White)
-                .clickable { onReset() }.padding(horizontal = 14.dp, vertical = 8.dp)
-        )
+        SmallChip("🏅 成绩", Color(0xFFEF6C00), Color.White, onScores)
+        Spacer(Modifier.width(8.dp))
+        SmallChip("↻ 重置", Blue, Color.White, onReset)
+    }
+}
+
+/** 需要二次确认的操作 */
+class Pending(val title: String, val body: String, val ok: String, val action: () -> Unit)
+
+fun resetPending(onOk: () -> Unit) =
+    Pending("重置棋盘", "确定要重置吗？已填的数字和草稿都会清空（计时不会重置）。", "确定重置", onOk)
+
+fun draftPending(gs: GameState) = Pending(
+    "切换草稿模式",
+    if (gs.noteMode) "确定要退出草稿模式吗？" else "确定要进入草稿模式吗？进入后点数字会记成小笔记，不会真的填入。",
+    "确定"
+) { gs.noteMode = !gs.noteMode }
+
+@Composable
+fun ConfirmHost(p: Pending?, onDismiss: () -> Unit) {
+    if (p == null) return
+    Modal {
+        Text(p.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Spacer(Modifier.height(10.dp))
+        Text(p.body, fontSize = 16.sp, color = Ink, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(18.dp))
+        BigButton(p.ok) { p.action(); onDismiss() }
+        Spacer(Modifier.height(10.dp))
+        BigButton("取消", color = Color(0xFF90A4AE)) { onDismiss() }
+    }
+}
+
+/** 暂停：整屏不透明遮住棋盘，无法偷看题目 */
+@Composable
+fun PauseOverlay(exitText: String, onResume: () -> Unit, onExit: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFFEAF6FD)).pointerInput(Unit) { detectTapGestures { } },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("⏸", fontSize = 64.sp)
+            Text("已暂停", fontSize = 30.sp, fontWeight = FontWeight.Black, color = Ink)
+            Spacer(Modifier.height(8.dp))
+            Text("题目已隐藏，计时已停止。\n休息一下，准备好了就继续吧！", color = Ink, fontSize = 15.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(28.dp))
+            BigButton("▶ 继续答题") { onResume() }
+            Spacer(Modifier.height(10.dp))
+            BigButton(exitText, color = Color(0xFF90A4AE)) { onExit() }
+        }
+    }
+}
+
+/** 历史成绩：按分数从高到低，显示用时、错误次数和达成的日期时间 */
+@Composable
+fun ScoreModal(title: String, records: List<Record>, onClose: () -> Unit) {
+    val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    val sorted = remember(records) {
+        records.sortedWith(compareByDescending<Record> { it.score }.thenByDescending { it.time }).take(20)
+    }
+    Modal {
+        Text("🏅 $title · 历史成绩", fontSize = 20.sp, fontWeight = FontWeight.Black, color = Color(0xFFEF6C00))
+        Spacer(Modifier.height(10.dp))
+        if (sorted.isEmpty()) {
+            Text("还没有成绩记录，快去挑战吧！", color = Ink, fontSize = 15.sp)
+        } else {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                sorted.forEachIndexed { i, r ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (i == 0) Color(0xFFFFF3E0) else Color(0xFFF5F7FA)).padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (i == 0) "🏆" else "${i + 1}", modifier = Modifier.width(34.dp), fontWeight = FontWeight.Bold, color = Ink)
+                        Column(Modifier.weight(1f)) {
+                            Text("${r.score} 分", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Blue)
+                            Text("用时 ${fmtTime(r.seconds)} · 错误 ${r.errors} 次", fontSize = 12.sp, color = Color(0xFF78909C))
+                        }
+                        Text(fmt.format(Date(r.time)), fontSize = 12.sp, color = Color(0xFF78909C))
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("共 ${records.size} 条记录（最多保留最近 50 条）", fontSize = 11.sp, color = Color(0xFF90A4AE))
+        }
+        Spacer(Modifier.height(14.dp))
+        BigButton("关闭", color = Color(0xFF90A4AE)) { onClose() }
     }
 }
 

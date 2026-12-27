@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +96,9 @@ private data class IslandItem(val id: Int, val name: String, val n: Int, val con
 @Composable
 fun MapScreen(env: AppEnv, onBack: () -> Unit, onOpen: (Int) -> Unit) {
     BackHandler(onBack = onBack)
+    // 记住滚动位置：从某个海岛退出后，回到这个海岛附近，而不是回到最顶部
+    val scroll = rememberScrollState(env.prefs.mapScroll)
+    DisposableEffect(Unit) { onDispose { env.prefs.mapScroll = scroll.value } }
     val items = remember {
         Levels.all.map { IslandItem(it.id, it.name, it.n, false) } +
             IslandItem(Levels.CONTEST_ID, Levels.CONTEST_NAME, 9, true)
@@ -102,7 +106,7 @@ fun MapScreen(env: AppEnv, onBack: () -> Unit, onOpen: (Int) -> Unit) {
     Box(Modifier.fillMaxSize().background(OceanBrush).systemBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             TopBar("海岛闯关", "主菜单", onBack, env)
-            Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
                 // 背景：虚线航线与海浪
                 Canvas(Modifier.matchParentSize()) {
                     val itemH = 172.dp.toPx()

@@ -44,6 +44,9 @@ class GameState(val p: Puzzle) {
     var errors by mutableIntStateOf(0)
 
     fun isGiven(i: Int) = p.givens[i] != 0
+
+    /** 数字 d 已经填满 n 个：键盘上变灰且不可点，删掉其中一个后恢复 */
+    fun digitDone(d: Int) = values.count { it == d } >= n
     fun isFull() = values.none { it == 0 }
     fun isSolved() = (0 until n * n).all { values[it] == p.solution[it] }
     fun filled() = values.count { it != 0 }
@@ -51,6 +54,7 @@ class GameState(val p: Puzzle) {
     fun enter(d: Int): Entry {
         val s = selected
         if (s < 0 || isGiven(s)) return Entry.NONE
+        if (digitDone(d)) return Entry.NONE   // 该数字已全部填完(键盘上是灰色)，不能再填
         if (noteMode) {
             if (values[s] != 0) return Entry.NONE
             notes[s] = notes[s] xor (1 shl (d - 1))
@@ -270,36 +274,37 @@ fun BoardView(gs: GameState, stage: Stage?, canTap: (Int) -> Boolean, modifier: 
 @Composable
 private fun KeyBox(
     label: String, modifier: Modifier, big: Boolean = false, active: Boolean = false,
-    alpha: Float = 1f, onClick: () -> Unit
+    enabled: Boolean = true, onClick: () -> Unit
 ) {
     Box(
-        modifier.height(if (big) 52.dp else 46.dp).alpha(alpha).clip(RoundedCornerShape(12.dp))
-            .background(if (active) Color(0xFFBBDEFB) else Color.White)
+        modifier.height(if (big) 52.dp else 46.dp).alpha(if (enabled) 1f else 0.35f).clip(RoundedCornerShape(12.dp))
+            .background(if (!enabled) Color(0xFFCFD8DC) else if (active) Color(0xFFBBDEFB) else Color.White)
             .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(12.dp))
-            .clickable { onClick() },
+            .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(label, fontSize = if (big) 24.sp else 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF37474F))
     }
 }
 
-/** 数字键盘：按盘面大小动态生成 1-4 / 1-6 / 1-9，另有草稿与退格键 */
+/**
+ * 数字键盘：按盘面大小动态生成 1-4 / 1-6 / 1-9，另有草稿与退格键。
+ * 已填满的数字变灰且不可点击(删掉一个后恢复)。草稿键通过 onToggleNote 交给页面做二次确认。
+ */
 @Composable
-fun Keypad(gs: GameState, onDigit: (Int) -> Unit, onErase: () -> Unit) {
+fun Keypad(gs: GameState, onDigit: (Int) -> Unit, onErase: () -> Unit, onToggleNote: () -> Unit) {
     Column(
         Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (d in 1..gs.n) {
-                val done = gs.values.count { it == d } >= gs.n
-                KeyBox("$d", Modifier.weight(1f), big = true, alpha = if (done) 0.35f else 1f) { onDigit(d) }
+                val done = gs.digitDone(d)
+                KeyBox("$d", Modifier.weight(1f), big = true, enabled = !done) { onDigit(d) }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            KeyBox(if (gs.noteMode) "✎ 草稿 开" else "✎ 草稿", Modifier.weight(1f), active = gs.noteMode) {
-                gs.noteMode = !gs.noteMode
-            }
+            KeyBox(if (gs.noteMode) "✎ 草稿 开" else "✎ 草稿", Modifier.weight(1f), active = gs.noteMode) { onToggleNote() }
             KeyBox("⌫ 退格", Modifier.weight(1f)) { onErase() }
         }
     }
